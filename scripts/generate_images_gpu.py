@@ -158,9 +158,9 @@ def calculate_plane_wave_delays(element_centers, angle_deg, c):
     return delays
 
 
-def generate_plane_wave_image(x_scatter, y_scatter, z_scatter, amplitudes,
+def generate_plane_wave_image(x_scatter, y_scatter, z_scatter, amplitudes, random_phases,
                               element_centers, element_indices, angle_deg, X, Z, fx, c,
-                              sigma_x, sigma_z, sigma_y, p_comp, batch_size=500):
+                              sigma_x, sigma_z, sigma_y, p_comp, fractional_bandwidth=0.6, batch_size=500):
     """
     Plane wave image generation (Born approximation + dynamic RX focusing)
     Memory-efficient implementation with batch processing.
@@ -168,6 +168,7 @@ def generate_plane_wave_image(x_scatter, y_scatter, z_scatter, amplitudes,
     Args:
         x_scatter, y_scatter, z_scatter: Scatterer coordinates (mm), CuPy arrays
         amplitudes: Scatterer strengths, CuPy array
+        random_phases: Random phase for each scatterer (rad), CuPy array
         element_centers: Element center coordinates (N x 3, m), CuPy array
         element_indices: Indices of elements to use, CuPy array
         angle_deg: Plane wave angle (degrees)
@@ -177,14 +178,18 @@ def generate_plane_wave_image(x_scatter, y_scatter, z_scatter, amplitudes,
         sigma_x, sigma_z: PSF width (mm)
         sigma_y: Elevation width (mm)
         p_comp: Directivity parameter (0=omnidirectional, 1=focused)
+        fractional_bandwidth: Fractional bandwidth (default 0.2 = 20%)
         batch_size: Number of scatterers to process at once
 
     Returns:
-        composite_image: Composite image (real), CuPy array
+        composite_image: Composite image (complex), CuPy array
     """
     selected_centers = element_centers[element_indices]
     N_selected = len(element_indices)
     num_scatterers = len(x_scatter)
+
+    bandwidth = fx * fractional_bandwidth
+    sigma_t = 1 / (2 * cp.pi * bandwidth)
 
     tx_delays = calculate_plane_wave_delays(selected_centers, angle_deg, c)
 
@@ -229,17 +234,22 @@ def generate_plane_wave_image(x_scatter, y_scatter, z_scatter, amplitudes,
         psf_weight = cp.exp(-(((X[cp.newaxis, :, :] - x_s_bc)**2)/(2*sigma_x**2) +
                              ((Z[cp.newaxis, :, :] - z_s_bc)**2)/(2*sigma_z**2)))
 
+        batch_phases = random_phases[start_idx:end_idx, cp.newaxis, cp.newaxis]
+
         for idx in range(N_selected):
             total_time = tx_times[idx, start_idx:end_idx, cp.newaxis, cp.newaxis] + rx_times
             phase = 2 * cp.pi * fx * total_time
 
+            t_center = cp.mean(total_time, axis=(1, 2), keepdims=True)
+            gaussian_envelope = cp.exp(-((total_time - t_center)**2) / (2 * sigma_t**2))
+
             contrib = (weight_batch[:, cp.newaxis, cp.newaxis] *
                       directivity[idx, start_idx:end_idx, cp.newaxis, cp.newaxis] *
-                      psf_weight * cp.exp(1j * phase))
+                      psf_weight * gaussian_envelope * cp.exp(1j * (phase + batch_phases)))
 
             composite_image += cp.sum(contrib, axis=0)
 
-    return cp.real(composite_image)
+    return composite_image
 
 
 def main():
@@ -270,14 +280,23 @@ def main():
 
     print(f'Results: {results_base}/')
 
-    fx = 5e6
+    fx = 10e6
     c = 1540
     wavelength = c / fx
-    PLANE_WAVE_ANGLES = [-15, 0, 15]
+    PLANE_WAVE_ANGLES = [-5, +5, -4, +4, -3, +3, -2, +2, -1, +1, 0]
+    PRF = 25.67e3
+    f_number = 1.25
+    fractional_bandwidth = 0.2
 
-    x_size = 10
-    z_size = 13
-    dx = 0.02
+    lateral_resolution = wavelength * f_number * 1e3
+    bandwidth = fx * fractional_bandwidth
+    axial_resolution = c / (2 * bandwidth) * 1e3
+    sigma_x_mm = lateral_resolution / 2.355
+    sigma_z_mm = axial_resolution / 2.355
+
+    x_size = 20
+    z_size = 15
+    dx = 0.05
     x = np.arange(-x_size/2, x_size/2 + dx, dx)
     z = np.arange(0, z_size + dx, dx)
     X_np, Z_np = np.meshgrid(x, z)
@@ -294,13 +313,14 @@ def main():
 
     num_scatterers = 3000
     y_size = 5
-    sigma_y = 0.3
+    sigma_y = 2.5
     p_comp = 1
-    dt = 1 / 100
+    dt = 1 / 200
     num_frames = 50
-    num_iterations = 10
+    num_iterations = 1
 
     print(f'Grid: {len(x)}x{len(z)}, fc={fx/1e6:.1f}MHz, {num_scatterers} scatterers, {num_frames} frames, {num_iterations} iterations')
+    print(f'Lateral res: {lateral_resolution:.3f}mm (sigma={sigma_x_mm:.3f}mm), Axial res: {axial_resolution:.3f}mm (sigma={sigma_z_mm:.3f}mm)')
 
     config = get_zipper_config(mode='xz_velocity')
     print_element_info(config)
@@ -325,7 +345,13 @@ def main():
         x_scatter = cp.asarray(x_size * np.random.rand(num_scatterers) - x_size/2)
         z_scatter = cp.asarray(z_size * np.random.rand(num_scatterers))
         y_scatter = cp.asarray(y_size * np.random.rand(num_scatterers) - y_size/2)
-        amplitudes = cp.asarray(np.random.randn(num_scatterers) * (1 + 0.5*np.random.rand(num_scatterers)))
+
+        scatterer_real = np.random.randn(num_scatterers)
+        scatterer_imag = np.random.randn(num_scatterers)
+        rayleigh_amplitude = np.sqrt(scatterer_real**2 + scatterer_imag**2)
+        scale_factor = 1.15
+        amplitudes = cp.asarray(rayleigh_amplitude * scale_factor)
+        random_phases = cp.asarray(np.arctan2(scatterer_imag, scatterer_real))
 
         r = cp.sqrt((x_scatter - vessel_cx)**2 + (z_scatter - vessel_cz)**2)
         v_profile = Vmax * (1 - (r / R)**2)
@@ -334,18 +360,19 @@ def main():
 
         print('Generating reference frame...')
 
-        angle_images = []
+        angle_images_complex = []
         for angle in PLANE_WAVE_ANGLES:
             angle_img = generate_plane_wave_image(
-                x_scatter, y_scatter, z_scatter, amplitudes,
+                x_scatter, y_scatter, z_scatter, amplitudes, random_phases,
                 element_centers, odd_idx, angle, X, Z, fx, c,
-                sigma_x=0.8, sigma_z=0.8, sigma_y=sigma_y, p_comp=p_comp
+                sigma_x=sigma_x_mm, sigma_z=sigma_z_mm, sigma_y=sigma_y, p_comp=p_comp,
+                fractional_bandwidth=fractional_bandwidth, batch_size=200
             )
-            angle_images.append(angle_img)
+            angle_images_complex.append(angle_img)
 
-        composite_image_ref = cp.mean(cp.stack(angle_images), axis=0)
-        rf_data_ref = composite_image_ref.copy()
-        env_ref = cp.abs(hilbert_gpu(composite_image_ref, axis=0))
+        composite_complex_ref = cp.sum(cp.stack(angle_images_complex), axis=0)
+        rf_data_ref = cp.real(composite_complex_ref)
+        env_ref = cp.abs(hilbert_gpu(rf_data_ref, axis=0))
         env_norm_ref = env_ref / cp.max(env_ref)
         print('Done')
 
@@ -358,18 +385,20 @@ def main():
             if frame >= 1:
                 x_scatter = x_scatter + x_move_speed
 
-            angle_images_frame = []
+            angle_images_frame_complex = []
             for angle in PLANE_WAVE_ANGLES:
                 angle_img_frame = generate_plane_wave_image(
-                    x_scatter, y_scatter, z_scatter, amplitudes,
+                    x_scatter, y_scatter, z_scatter, amplitudes, random_phases,
                     element_centers, even_idx, angle, X, Z, fx, c,
-                    sigma_x=0.8, sigma_z=0.8, sigma_y=sigma_y, p_comp=p_comp
+                    sigma_x=sigma_x_mm, sigma_z=sigma_z_mm, sigma_y=sigma_y, p_comp=p_comp,
+                    fractional_bandwidth=fractional_bandwidth, batch_size=200
                 )
-                angle_images_frame.append(angle_img_frame)
+                angle_images_frame_complex.append(angle_img_frame)
 
-            composite_image_frame = cp.mean(cp.stack(angle_images_frame), axis=0)
-            moving_rf_data.append(composite_image_frame.copy())
-            env_frame = cp.abs(hilbert_gpu(composite_image_frame, axis=0))
+            composite_complex_frame = cp.sum(cp.stack(angle_images_frame_complex), axis=0)
+            rf_frame = cp.real(composite_complex_frame)
+            moving_rf_data.append(rf_frame)
+            env_frame = cp.abs(hilbert_gpu(rf_frame, axis=0))
             env_norm_frame = env_frame / cp.max(env_frame)
             moving_envelopes.append(env_norm_frame)
 
@@ -443,7 +472,9 @@ def main():
         sigma_y=sigma_y,
         p_comp=p_comp,
         PLANE_WAVE_ANGLES=PLANE_WAVE_ANGLES,
-        num_iterations=num_iterations
+        num_iterations=num_iterations,
+        PRF=PRF,
+        f_number=f_number
     )
 
 

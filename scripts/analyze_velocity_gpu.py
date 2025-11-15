@@ -7,6 +7,7 @@ Output: CSV (NCC, velocity), figures (curves, profiles)
 
 import os
 import sys
+from tempfile import template
 
 if len(sys.argv) > 2:
     gpu_id = sys.argv[2]
@@ -44,7 +45,8 @@ def compute_ncc_gpu(template, search_region):
     """Compute normalized cross-correlation"""
     template_norm = (template - cp.mean(template)) / (cp.std(template) + 1e-10)
     search_norm = (search_region - cp.mean(search_region)) / (cp.std(search_region) + 1e-10)
-    ncc_value = cp.mean(template_norm * search_norm)
+    # ncc_value = cp.mean(template_norm * search_norm) # 整張圖比整張圖」的 NCC
+    ncc_value = cp.sum(template_norm * search_norm) / (template.size - 1) # 單次 NCC 比對
     return ncc_value
 
 
@@ -59,8 +61,8 @@ def ncc_search_gpu(template, search_image, search_center_x, search_center_z,
     z_min_idx = int(cp.argmin(cp.abs(z_grid - (search_center_z - half_window))))
     z_max_idx = int(cp.argmin(cp.abs(z_grid - (search_center_z + half_window))))
 
-    search_h = z_max_idx - z_min_idx - template_h + 1
-    search_w = x_max_idx - x_min_idx - template_w + 1
+    search_h = z_max_idx - z_min_idx - template_h 
+    search_w = x_max_idx - x_min_idx - template_w 
 
     if search_h <= 0 or search_w <= 0:
         return 0.0, search_center_x, search_center_z
@@ -84,9 +86,22 @@ def ncc_search_gpu(template, search_image, search_center_x, search_center_z,
 
     candidates_mean = cp.mean(candidates, axis=(2, 3), keepdims=True)
     candidates_std = cp.std(candidates, axis=(2, 3), keepdims=True)
-    candidates_norm = (candidates - candidates_mean) / (candidates_std + 1e-10)
+    # candidates_norm = (candidates - candidates_mean) / (candidates_std + 1e-10)
+    # ncc_map = cp.mean(candidates_norm * template_norm[cp.newaxis, cp.newaxis, :, :], axis=(2, 3))
+    template_mean = cp.mean(template)
+    template_std = cp.std(template)
+    candidates_std = cp.where(candidates_std < 1e-6, 1e-6, candidates_std)
+    template_std = cp.where(template_std < 1e-6, 1e-6, template_std)
+    num = cp.sum(
+        (candidates - candidates_mean) * (template - template_mean),
+        axis=(2, 3)
+    )
+    den = cp.sqrt(
+        cp.sum((candidates - candidates_mean)**2, axis=(2, 3)) *
+        cp.sum((template - template_mean)**2)
+    )
+    ncc_map = num / (den + 1e-10)
 
-    ncc_map = cp.mean(candidates_norm * template_norm[cp.newaxis, cp.newaxis, :, :], axis=(2, 3))
 
     best_idx = cp.argmax(ncc_map)
     best_i = int(best_idx // search_w)
@@ -127,7 +142,8 @@ def analyze_velocity(data_filepath, roi_size=1.5, search_window_size=3.0, num_ro
     print(f'Data: {num_iterations} iters, {num_frames} frames, {len(x)}x{len(z)} grid')
 
     speckle_size = wavelength
-    roi_x_positions = np.linspace(-5, 5, 11)
+    vessel_radius = R
+    roi_x_positions = np.linspace(-vessel_radius, vessel_radius, 11)
     roi_z_position = vessel_cz
 
     print(f'ROI: {roi_size:.2f}mm, search: {search_window_size:.2f}mm, {num_rois} ROIs')
@@ -186,12 +202,14 @@ def analyze_velocity(data_filepath, roi_size=1.5, search_window_size=3.0, num_ro
     all_roi_avg_ncc = cp.zeros(num_rois)
 
     for roi_idx in range(num_rois):
-        mean_disp_x = cp.mean(all_roi_displacement_x[roi_idx, 1:])
-        velocity_x = mean_disp_x / dt
+        instantaneous_disp_x = cp.diff(all_roi_displacement_x[roi_idx, :])
+        mean_instant_disp_x = cp.mean(instantaneous_disp_x)
+        velocity_x = mean_instant_disp_x / dt
         all_roi_velocity_x[roi_idx] = velocity_x
 
-        mean_disp_z = cp.mean(all_roi_displacement_z[roi_idx, 1:])
-        velocity_z = mean_disp_z / dt
+        instantaneous_disp_z = cp.diff(all_roi_displacement_z[roi_idx, :])
+        mean_instant_disp_z = cp.mean(instantaneous_disp_z)
+        velocity_z = mean_instant_disp_z / dt
         all_roi_velocity_z[roi_idx] = velocity_z
 
         velocity_mag = cp.sqrt(velocity_x**2 + velocity_z**2)

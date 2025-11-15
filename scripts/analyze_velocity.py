@@ -84,7 +84,7 @@ def ncc_search(template, search_image, search_center_x, search_center_z,
 # Analysis Functions
 # ==========================================================
 
-def analyze_velocity(data_filepath, roi_size=1.5, search_window_size=3.0, num_rois=10):
+def analyze_velocity(data_filepath, roi_size=1.5, search_window_size=3.0, num_rois=11):
     """
     Perform speckle tracking analysis on pre-generated images
 
@@ -135,7 +135,7 @@ def analyze_velocity(data_filepath, roi_size=1.5, search_window_size=3.0, num_ro
 
     # Analysis parameters
     speckle_size = wavelength  # mm
-    roi_x_positions = np.linspace(-5, 5, num_rois)
+    roi_x_positions = np.linspace(-5, 5, 11)
     roi_z_position = vessel_cz
 
     print(f'\n--- Analysis Parameters ---')
@@ -186,7 +186,8 @@ def analyze_velocity(data_filepath, roi_size=1.5, search_window_size=3.0, num_ro
             all_roi_displacement_z[roi_idx, frame] = disp_z
 
         if (frame + 1) % 10 == 0 or frame == 0:
-            print(f'  Frame {frame+1}/{num_frames}: Avg NCC = {np.mean(all_roi_ncc[:, frame]):.3f}')
+            center_roi_idx = len(roi_x_positions) // 2
+            print(f'  Frame {frame+1}/{num_frames}: Center NCC = {all_roi_ncc[center_roi_idx, frame]:.3f}')
 
     # Calculate velocities (2D: vx and vz)
     print(f'\n--- Calculating 2D Velocities (vx, vz) ---')

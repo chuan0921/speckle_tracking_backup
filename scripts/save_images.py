@@ -313,7 +313,8 @@ def save_all_outputs(results_base, images_dir, metadata_dir, figures_dir,
                      vessel_cx, vessel_cz, R, Vmax, dt,
                      num_frames, wavelength, config,
                      fx, c, num_scatterers, x_size, z_size, dx,
-                     sigma_y, p_comp, PLANE_WAVE_ANGLES, num_iterations=1):
+                     sigma_y, p_comp, PLANE_WAVE_ANGLES, num_iterations=1,
+                     PRF=None, f_number=None):
     """Unified interface for all visualization and I/O operations"""
 
     env_norm_ref = all_env_ref[0]
@@ -346,7 +347,7 @@ def save_all_outputs(results_base, images_dir, metadata_dir, figures_dir,
     )
     plot_spi_map(
         rf_data_ref, z_grid, x_grid, c,
-        fc_mhz=3.5,
+        fc_mhz=10,
         save_path=os.path.join(figures_dir, 'spi_map.png')
     )
     print('  Done')
@@ -378,13 +379,14 @@ def save_all_outputs(results_base, images_dir, metadata_dir, figures_dir,
     params_df = pd.DataFrame({
         'Parameter': ['fx', 'c', 'wavelength', 'x_size', 'z_size', 'dx',
                      'num_scatterers', 'num_frames', 'num_iterations', 'dt', 'Vmax', 'R',
-                     'sigma_y', 'p_comp', 'plane_wave_angles'],
+                     'sigma_y', 'p_comp', 'plane_wave_angles', 'PRF', 'f_number', 'frame_rate'],
         'Value': [fx, c, wavelength*1e3, x_size, z_size, dx,
                  num_scatterers, num_frames, num_iterations, dt, Vmax, R,
-                 sigma_y, p_comp, str(PLANE_WAVE_ANGLES)],
+                 sigma_y, p_comp, str(PLANE_WAVE_ANGLES), PRF if PRF else 'N/A',
+                 f_number if f_number else 'N/A', 1/dt if dt > 0 else 'N/A'],
         'Unit': ['Hz', 'm/s', 'mm', 'mm', 'mm', 'mm',
                 '', '', '', 's', 'mm/s', 'mm',
-                'mm', '', 'degrees']
+                'mm', '', 'degrees', 'Hz', '', 'Hz']
     })
     params_filepath = os.path.join(metadata_dir, 'simulation_params.csv')
     params_df.to_csv(params_filepath, index=False)

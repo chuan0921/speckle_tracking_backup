@@ -1,22 +1,23 @@
 """
 Zipper Transducer Element Configuration Module
 
-This module defines the 4-element zipper transducer configuration
+This module defines the 128x2-element zipper transducer configuration
 for plane wave ultrasound imaging with speckle tracking.
 
 Element Layout:
-    Left side (y=-1.505mm):  Element 0 & 1 (x-direction separated by 3mm)
-    Right side (y=+1.505mm): Element 2 & 3 (x-direction separated by 3mm)
+    Left side (y=-1.505mm):  128 elements (odd indices 0,2,4...254)
+    Right side (y=+1.505mm): 128 elements (even indices 1,3,5...255)
+    Element spacing: lambda/2 = 0.077 mm
 
 Measurement Modes:
-    - 'xz_velocity': Use left-side elements (0 & 1) for xz plane velocity
-    - 'y_velocity':  Use left-right pair (0 & 2) for y-direction velocity
+    - 'xz_velocity': Use left-side elements (odd) for ref, right-side (even) for moving
+    - 'y_velocity':  Use left-right pair for y-direction velocity
 """
 
 import numpy as np
 
 
-def get_zipper_config(mode='xz_velocity'):
+def get_zipper_config(mode='xz_velocity', n_elements_per_side=128):
     """
     Get zipper transducer configuration for different measurement modes
 
@@ -24,90 +25,65 @@ def get_zipper_config(mode='xz_velocity'):
     -----------
     mode : str
         Measurement mode:
-        - 'xz_velocity': Use Element 0 (ref) & Element 1 (moving) for xz velocity
-        - 'y_velocity':  Use Element 0 (ref) & Element 2 (moving) for y velocity
+        - 'xz_velocity': Use left elements (ref) & right elements (moving)
+        - 'y_velocity':  Use left-right pair for y-direction velocity
+    n_elements_per_side : int
+        Number of elements per side (default: 128)
 
     Returns:
     --------
     config : dict
         Dictionary containing:
-        - 'N_elements': Number of elements (4)
-        - 'data': Element geometry data array
-        - 'element_centers': Element center positions (4, 3) array
-        - 'odd_idx': Reference frame element indices
-        - 'even_idx': Moving frame element indices
+        - 'N_elements': Total number of elements (256 for 128x2)
+        - 'element_centers': Element center positions (N, 3) array
+        - 'odd_idx': Reference frame element indices (left side)
+        - 'even_idx': Moving frame element indices (right side)
         - 'mode': Current measurement mode
         - 'elem_width': Element width (m)
         - 'elem_height': Element height (m)
+        - 'elem_pitch': Element pitch (m)
     """
-    N_elements = 4
-    elem_width = 0.3e-3   # 300 μm
-    elem_height = 6e-3    # 6 mm
-    gap = 0.01e-3
+    N_elements = n_elements_per_side * 2
 
-    # 4-element configuration:
-    # Element 0 (Left-1):  x=-0.155mm, y=-1.505mm - Reference frame
-    # Element 1 (Left-2):  x=-3.155mm, y=-1.505mm - Moving frame (xz mode)
-    # Element 2 (Right-1): x=-0.155mm, y=+1.505mm - Moving frame (y mode)
-    # Element 3 (Right-2): x=-3.155mm, y=+1.505mm - For future use
+    c = 1540
+    fx = 10e6
+    wavelength = c / fx
+    elem_pitch = wavelength / 2
+    elem_width = elem_pitch * 0.9
+    elem_height = 6e-3
 
-    data = np.array([
-        # Element 0 (Left-1): x=-0.155mm, y=-1.505mm - Reference frame
-        [1, -0.155e-3-elem_width/2, -1.505e-3+elem_height/2, 0,
-            -0.155e-3-elem_width/2, -1.505e-3-elem_height/2, 0,
-            -0.155e-3+elem_width/2, -1.505e-3-elem_height/2, 0,
-            -0.155e-3+elem_width/2, -1.505e-3+elem_height/2, 0,
-            1, elem_width, elem_height, 0, 0, 0],
+    y_left = -1.505e-3
+    y_right = +1.505e-3
 
-        # Element 1 (Left-2): x=-3.155mm, y=-1.505mm - Moving frame (xz)
-        [2, -3.155e-3-elem_width/2, -1.505e-3+elem_height/2, 0,
-            -3.155e-3-elem_width/2, -1.505e-3-elem_height/2, 0,
-            -3.155e-3+elem_width/2, -1.505e-3-elem_height/2, 0,
-            -3.155e-3+elem_width/2, -1.505e-3+elem_height/2, 0,
-            1, elem_width, elem_height, 0, 0, 0],
+    aperture_size = (n_elements_per_side - 1) * elem_pitch
+    x_start = -aperture_size / 2
 
-        # Element 2 (Right-1): x=-0.155mm, y=+1.505mm - Moving frame (y)
-        [3, -0.155e-3-elem_width/2, 1.505e-3+elem_height/2, 0,
-            -0.155e-3-elem_width/2, 1.505e-3-elem_height/2, 0,
-            -0.155e-3+elem_width/2, 1.505e-3-elem_height/2, 0,
-            -0.155e-3+elem_width/2, 1.505e-3+elem_height/2, 0,
-            1, elem_width, elem_height, 0, 0, 0],
-
-        # Element 3 (Right-2): x=-3.155mm, y=+1.505mm - For future use
-        [4, -3.155e-3-elem_width/2, 1.505e-3+elem_height/2, 0,
-            -3.155e-3-elem_width/2, 1.505e-3-elem_height/2, 0,
-            -3.155e-3+elem_width/2, 1.505e-3-elem_height/2, 0,
-            -3.155e-3+elem_width/2, 1.505e-3+elem_height/2, 0,
-            1, elem_width, elem_height, 0, 0, 0]
-    ])
-
-    # Calculate element centers (x, y, z) from four corners
     element_centers = np.zeros((N_elements, 3))
-    for i in range(N_elements):
-        x_coords = [data[i, 1], data[i, 4], data[i, 7], data[i, 10]]
-        y_coords = [data[i, 2], data[i, 5], data[i, 8], data[i, 11]]
-        z_coords = [data[i, 3], data[i, 6], data[i, 9], data[i, 12]]
-        element_centers[i, :] = [np.mean(x_coords), np.mean(y_coords), np.mean(z_coords)]
 
-    # Set element indices based on measurement mode
+    for i in range(n_elements_per_side):
+        x_pos = x_start + i * elem_pitch
+        element_centers[i*2, :] = [x_pos, y_left, 0]
+        element_centers[i*2 + 1, :] = [x_pos, y_right, 0]
+
     if mode == 'xz_velocity':
-        odd_idx = np.array([0])   # Element 0 (Left-1) for reference frame
-        even_idx = np.array([1])  # Element 1 (Left-2) for moving frame
+        odd_idx = np.arange(0, N_elements, 2)
+        even_idx = np.arange(1, N_elements, 2)
     elif mode == 'y_velocity':
-        odd_idx = np.array([0])   # Element 0 (Left-1) for reference frame
-        even_idx = np.array([2])  # Element 2 (Right-1) for moving frame
+        odd_idx = np.arange(0, N_elements, 2)
+        even_idx = np.arange(1, N_elements, 2)
     else:
         raise ValueError(f"Unknown mode: {mode}. Use 'xz_velocity' or 'y_velocity'")
 
     return {
         'N_elements': N_elements,
-        'data': data,
         'element_centers': element_centers,
         'odd_idx': odd_idx,
         'even_idx': even_idx,
         'mode': mode,
         'elem_width': elem_width,
-        'elem_height': elem_height
+        'elem_height': elem_height,
+        'elem_pitch': elem_pitch,
+        'n_elements_per_side': n_elements_per_side
     }
 
 
@@ -125,39 +101,43 @@ def print_element_info(config):
     even_idx = config['even_idx']
     mode = config['mode']
     N_elements = config['N_elements']
+    n_per_side = config['n_elements_per_side']
+    elem_pitch = config['elem_pitch']
 
     print('\n==========================================================')
     print('Zipper Transducer Element Configuration')
     print('==========================================================')
     print(f'Total elements: {N_elements}')
+    print(f'Elements per side: {n_per_side}')
+    print(f'Element pitch: {elem_pitch*1e3:.4f} mm (lambda/2)')
     print(f'Measurement mode: {mode}')
-    print('\nAll element centers:')
-    for i in range(N_elements):
-        print(f'  Element {i}: x={element_centers[i, 0]*1e3:.4f}mm, '
-              f'y={element_centers[i, 1]*1e3:.4f}mm, '
-              f'z={element_centers[i, 2]*1e3:.4f}mm')
 
-    print(f'\nReference frame element(s): {odd_idx}')
-    print(f'Moving frame element(s): {even_idx}')
+    print(f'\nReference frame: {len(odd_idx)} elements (left side, indices 0,2,4...)')
+    print(f'Moving frame: {len(even_idx)} elements (right side, indices 1,3,5...)')
 
-    # Calculate separation between reference and moving elements
+    print(f'\nFirst 5 element positions (left side):')
+    for i in range(min(5, len(odd_idx))):
+        idx = odd_idx[i]
+        print(f'  Element {idx}: x={element_centers[idx, 0]*1e3:.4f}mm, '
+              f'y={element_centers[idx, 1]*1e3:.4f}mm, '
+              f'z={element_centers[idx, 2]*1e3:.4f}mm')
+
+    print(f'\nFirst 5 element positions (right side):')
+    for i in range(min(5, len(even_idx))):
+        idx = even_idx[i]
+        print(f'  Element {idx}: x={element_centers[idx, 0]*1e3:.4f}mm, '
+              f'y={element_centers[idx, 1]*1e3:.4f}mm, '
+              f'z={element_centers[idx, 2]*1e3:.4f}mm')
+
     ref_pos = element_centers[odd_idx[0]]
     mov_pos = element_centers[even_idx[0]]
-    dx = abs(ref_pos[0] - mov_pos[0]) * 1e3
     dy = abs(ref_pos[1] - mov_pos[1]) * 1e3
-    dz = abs(ref_pos[2] - mov_pos[2]) * 1e3
 
-    print(f'\nElement separation:')
-    print(f'  Δx = {dx:.4f} mm (lateral)')
-    print(f'  Δy = {dy:.4f} mm (elevational)')
-    print(f'  Δz = {dz:.4f} mm (axial)')
+    aperture_width = (n_per_side - 1) * elem_pitch * 1e3
 
-    if mode == 'xz_velocity':
-        print(f'  Same y-plane: {dy < 0.001} (good for high NCC)')
-        print(f'  x-separation: {dx:.2f}mm (suitable for xz velocity measurement)')
-    elif mode == 'y_velocity':
-        print(f'  Same x-position: {dx < 0.001}')
-        print(f'  y-separation: {dy:.2f}mm (suitable for y velocity measurement)')
+    print(f'\nAperture parameters:')
+    print(f'  Aperture width: {aperture_width:.3f} mm')
+    print(f'  y-separation (left-right): {dy:.3f} mm')
 
     print('==========================================================')
 
